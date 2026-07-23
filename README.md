@@ -1,4 +1,4 @@
-# Plex ↔ Jellyfin watched-state sync
+# pj-watch-sync
 
 A small Docker service that synchronizes watched **and unwatched** state between
 one Plex user and one Jellyfin user.
@@ -34,7 +34,7 @@ to the last stored state; it does not rely on watch-history timestamps.
 The initial policy is applied once per matched item. A newly added item or an
 item whose Plex/Jellyfin internal IDs changed is initialized when first matched.
 
-**Preserve `watch-sync.db`.** Deleting it resets all known items, causing the
+**Preserve `pj-watch-sync.db`.** Deleting it resets all known items, causing the
 next run to use initial “watched wins” behavior again.
 
 This release synchronizes the watched flag only. It does not synchronize resume
@@ -56,8 +56,8 @@ Both the configuration and SQLite database are stored in one host directory:
 
 ```text
 config/
-├── plex-jellyfin-sync.conf
-└── watch-sync.db
+├── pj-watch-sync.conf
+└── pj-watch-sync.db
 ```
 
 `docker-compose.yml` bind-mounts that directory at `/config` inside the
@@ -66,7 +66,7 @@ container. The container root filesystem remains read-only.
 Choose the host directory in `.env`:
 
 ```ini
-SYNC_DATA_DIR=/srv/plex-jellyfin-watch-sync
+SYNC_DATA_DIR=/srv/pj-watch-sync
 PUID=1000
 PGID=1000
 ```
@@ -81,19 +81,19 @@ Ensure the selected PUID/PGID can create and update files in that directory.
    ```sh
    cp .env.example .env
    mkdir -p config
-   cp plex-jellyfin-sync.conf.example config/plex-jellyfin-sync.conf
+   cp pj-watch-sync.conf.example config/pj-watch-sync.conf
    ```
 
 2. Edit `.env` if the host directory or Docker UID/GID should be different.
 
-3. Edit `config/plex-jellyfin-sync.conf` and enter both server URLs, the Plex
-   token, Jellyfin API key, and Jellyfin user ID.
+3. Edit `config/pj-watch-sync.conf` and enter both server URLs, the Plex
+   token, Jellyfin API key, and Jellyfin username or user ID.
 
 4. Leave `dry_run = true` initially, then build and start:
 
    ```sh
    docker compose up -d --build
-   docker compose logs -f watch-sync
+   docker compose logs -f pj-watch-sync
    ```
 
    A dry run reads an existing state database read-only. When no database exists,
@@ -102,10 +102,10 @@ Ensure the selected PUID/PGID can create and update files in that directory.
 5. After reviewing the matches, set `dry_run = false` and restart:
 
    ```sh
-   docker compose restart watch-sync
+   docker compose restart pj-watch-sync
    ```
 
-The first real run creates `watch-sync.db` in `SYNC_DATA_DIR`.
+The first real run creates `pj-watch-sync.db` in `SYNC_DATA_DIR`.
 
 ## Sync interval
 
@@ -127,18 +127,25 @@ The Plex token determines whose watched state is read and changed. Use the
 token for the Plex owner or managed user corresponding to the configured
 Jellyfin user.
 
-### Jellyfin API key and user ID
+### Jellyfin API key and user
 
-Create an API key in Jellyfin's administration dashboard. The user ID can be
-found in the URL while editing that user in the dashboard or retrieved through
-the Jellyfin API.
+Create an API key in Jellyfin's administration dashboard. The `user_id` option
+accepts either:
+
+- the exact Jellyfin username, such as `John Doe`; or
+- the internal 32-character Jellyfin user ID.
+
+When a username is configured, the service resolves it through Jellyfin's
+authenticated `/Users` endpoint at startup and uses the returned ID for all
+library and watched-state requests. Existing configurations using a real user
+ID continue to work without a lookup.
 
 ### Container networking
 
 Both URLs must be reachable from inside the container. Examples:
 
-- LAN Plex: `http://192.168.1.20:32400`
-- LAN Jellyfin: `http://192.168.1.30:8096`
+- LAN Plex: `http://192.168.1.1:32400`
+- LAN Jellyfin: `http://192.168.1.2:8096`
 - Another Compose service: `http://plex:32400`
 - Reverse proxy with base path: `https://media.example.com/jellyfin`
 
@@ -151,19 +158,19 @@ available for testing but is not recommended.
 Run one synchronization and exit:
 
 ```sh
-docker compose run --rm watch-sync --once
+docker compose run --rm pj-watch-sync --once
 ```
 
 Force a dry run without editing the configuration:
 
 ```sh
-docker compose run --rm watch-sync --once --dry-run
+docker compose run --rm pj-watch-sync --once --dry-run
 ```
 
 Validate the configuration and verify that the database directory is writable:
 
 ```sh
-docker compose run --rm watch-sync --check-config
+docker compose run --rm pj-watch-sync --check-config
 ```
 
 ## Resource and security profile

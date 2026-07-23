@@ -8,6 +8,6 @@ tests/
 *.pyo
 *.db
 *.db-journal
-plex-jellyfin-sync.conf
+pj-watch-sync.conf
 config/
 *.zip

@@ -1,13 +1,13 @@
 FROM python:3.13-alpine
 
-ARG APP_VERSION=1.1.0
-LABEL org.opencontainers.image.title="Plex Jellyfin Watch Sync" \
+ARG APP_VERSION=1.3.0
+LABEL org.opencontainers.image.title="pj-watch-sync" \
       org.opencontainers.image.description="Stateful bidirectional Plex and Jellyfin watched-state synchronization" \
       org.opencontainers.image.version="${APP_VERSION}"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    CONFIG_PATH=/config/plex-jellyfin-sync.conf
+    CONFIG_PATH=/config/pj-watch-sync.conf
 
 RUN addgroup -S -g 1000 app \
     && adduser -S -D -u 1000 -G app -h /app app

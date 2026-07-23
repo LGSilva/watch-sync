@@ -131,7 +131,7 @@ def test_dry_run_does_not_initialize_state_store():
 
 
 def test_sqlite_store_persists_state(tmp_path: Path):
-    database = tmp_path / "watch-sync.db"
+    database = tmp_path / "pj-watch-sync.db"
     plex_item = movie("plex", "p1", True)
     jellyfin_item = movie("jellyfin", "j1", True)
     key = pair_key(plex_item, jellyfin_item)
@@ -214,3 +214,122 @@ def test_strong_id_takes_precedence_over_title_fallback():
     match, ambiguous = find_match(plex_item, index, True)
     assert match is exact
     assert ambiguous is False
+
+
+class FakeRequest:
+    def __init__(self, method):
+        self.method = method
+
+
+class FakeResponse:
+    def __init__(self, status_code, url, payload=None, text="", method="GET"):
+        self.status_code = status_code
+        self.url = url
+        self._payload = payload
+        self.text = text
+        self.request = FakeRequest(method)
+
+    @property
+    def ok(self):
+        return 200 <= self.status_code < 400
+
+    def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+class FakeJellyfinSession:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+        self.headers = {}
+        self.verify = True
+
+    def mount(self, *_args, **_kwargs):
+        pass
+
+    def _request(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        response = self.responses.pop(0)
+        response.request = FakeRequest(method)
+        response.url = url
+        return response
+
+    def get(self, url, **kwargs):
+        return self._request("GET", url, **kwargs)
+
+    def post(self, url, **kwargs):
+        return self._request("POST", url, **kwargs)
+
+    def delete(self, url, **kwargs):
+        return self._request("DELETE", url, **kwargs)
+
+
+def test_jellyfin_username_is_resolved_and_current_items_endpoint_is_used(monkeypatch):
+    from sync import JellyfinClient, JellyfinSettings
+
+    user_id = "a" * 32
+    session = FakeJellyfinSession(
+        [
+            FakeResponse(200, "", [{"Name": "John Doe", "Id": user_id}]),
+            FakeResponse(200, "", {"Items": [], "TotalRecordCount": 0}),
+        ]
+    )
+    monkeypatch.setattr("sync.requests.Session", lambda: session)
+
+    client = JellyfinClient(
+        JellyfinSettings(
+            url="http://jellyfin:8096",
+            token="token",
+            user_id="John Doe",
+        )
+    )
+    assert client.user_id == user_id
+    assert client.list_items(True, True) == []
+    assert session.calls[0][1] == "http://jellyfin:8096/Users"
+    assert session.calls[1][1] == "http://jellyfin:8096/Items"
+    assert session.calls[1][2]["params"]["UserId"] == user_id
+
+
+def test_jellyfin_uuid_skips_username_lookup(monkeypatch):
+    from sync import JellyfinClient, JellyfinSettings
+
+    user_id = "b" * 32
+    session = FakeJellyfinSession(
+        [FakeResponse(200, "", {"Items": [], "TotalRecordCount": 0})]
+    )
+    monkeypatch.setattr("sync.requests.Session", lambda: session)
+
+    client = JellyfinClient(
+        JellyfinSettings(
+            url="http://jellyfin:8096",
+            token="token",
+            user_id=user_id,
+        )
+    )
+    client.list_items(True, False)
+    assert len(session.calls) == 1
+    assert session.calls[0][1] == "http://jellyfin:8096/Items"
+    assert session.calls[0][2]["params"]["IncludeItemTypes"] == "Movie"
+
+
+def test_jellyfin_error_includes_server_response(monkeypatch):
+    import pytest
+    from sync import JellyfinClient, JellyfinSettings
+
+    user_id = "c" * 32
+    session = FakeJellyfinSession(
+        [FakeResponse(400, "", {"message": "Invalid user id"})]
+    )
+    monkeypatch.setattr("sync.requests.Session", lambda: session)
+    client = JellyfinClient(
+        JellyfinSettings(
+            url="http://jellyfin:8096",
+            token="token",
+            user_id=user_id,
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="Invalid user id"):
+        client.list_items(True, True)

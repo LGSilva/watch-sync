@@ -1,6 +1,6 @@
 .env
 config/
-plex-jellyfin-sync.conf
+pj-watch-sync.conf
 *.db
 *.db-journal
 __pycache__/

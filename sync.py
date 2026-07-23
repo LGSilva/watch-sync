@@ -31,10 +31,10 @@ from urllib.parse import quote
 
 from urllib3.util.retry import Retry
 
-APP_NAME = "plex-jellyfin-watch-sync"
-APP_VERSION = "1.1.0"
-DEFAULT_CONFIG_PATH = "/config/plex-jellyfin-sync.conf"
-DEFAULT_DATABASE_PATH = "/config/watch-sync.db"
+APP_NAME = "pj-watch-sync"
+APP_VERSION = "1.3.0"
+DEFAULT_CONFIG_PATH = "/config/pj-watch-sync.conf"
+DEFAULT_DATABASE_PATH = "/config/pj-watch-sync.db"
 LOG = logging.getLogger(APP_NAME)
 STOP_REQUESTED = False
 
@@ -623,32 +623,128 @@ class JellyfinClient:
         )
         self.session.mount("http://", HTTPAdapter(max_retries=retry))
         self.session.mount("https://", HTTPAdapter(max_retries=retry))
+        self.user_id = self._resolve_user_id(settings.user_id)
 
     def _url(self, path: str) -> str:
         return f"{self.settings.url}/{path.lstrip('/')}"
 
-    def _get_items_page(self, start_index: int, limit: int) -> dict[str, Any]:
+    @staticmethod
+    def _looks_like_user_id(value: str) -> bool:
+        compact = value.replace("-", "")
+        return len(compact) == 32 and all(char in "0123456789abcdefABCDEF" for char in compact)
+
+    @staticmethod
+    def _response_detail(response: requests.Response) -> str:
+        try:
+            payload = response.json()
+            if isinstance(payload, dict):
+                for key in ("Message", "message", "Error", "error", "Title", "title"):
+                    value = payload.get(key)
+                    if value:
+                        return str(value)
+                if payload:
+                    return str(payload)
+            elif payload:
+                return str(payload)
+        except (ValueError, requests.exceptions.JSONDecodeError):
+            pass
+        text = (response.text or "").strip()
+        return text[:1000] if text else "no response body"
+
+    def _raise_for_status(self, response: requests.Response, operation: str) -> None:
+        if response.ok:
+            return
+        detail = self._response_detail(response)
+        raise RuntimeError(
+            f"Jellyfin API failed while {operation}: HTTP {response.status_code} "
+            f"for {response.request.method} {response.url}: {detail}"
+        )
+
+    def _resolve_user_id(self, configured_user: str) -> str:
+        configured_user = configured_user.strip()
+        if self._looks_like_user_id(configured_user):
+            return configured_user
+
         response = self.session.get(
-            self._url(f"Users/{self.settings.user_id}/Items"),
-            params={
-                "Recursive": "true",
-                "IncludeItemTypes": "Movie,Episode,Series",
-                "Fields": "ProviderIds",
-                "EnableUserData": "true",
-                "StartIndex": start_index,
-                "Limit": limit,
-            },
+            self._url("Users"),
             timeout=self.settings.timeout_seconds,
         )
-        response.raise_for_status()
-        return response.json()
+        self._raise_for_status(response, f"resolving username {configured_user!r}")
+        users = response.json()
+        if not isinstance(users, list):
+            raise RuntimeError("Jellyfin /Users returned an unexpected response")
+
+        exact = [user for user in users if str(user.get("Name") or "") == configured_user]
+        matches = exact or [
+            user
+            for user in users
+            if str(user.get("Name") or "").casefold() == configured_user.casefold()
+        ]
+        if len(matches) != 1:
+            available = ", ".join(
+                sorted(str(user.get("Name")) for user in users if user.get("Name"))
+            )
+            if not matches:
+                suffix = f" Available users: {available}" if available else ""
+                raise RuntimeError(
+                    f"Jellyfin username {configured_user!r} was not found.{suffix}"
+                )
+            raise RuntimeError(
+                f"Jellyfin username {configured_user!r} matched more than one user"
+            )
+
+        resolved = str(matches[0].get("Id") or "").strip()
+        if not self._looks_like_user_id(resolved):
+            raise RuntimeError(
+                f"Jellyfin returned an invalid user ID for {configured_user!r}: {resolved!r}"
+            )
+        LOG.info("Resolved Jellyfin username %r to user ID %s", configured_user, resolved)
+        return resolved
+
+    def _get_items_page(
+        self, start_index: int, limit: int, include_item_types: str
+    ) -> dict[str, Any]:
+        # /Items with userId is the current API shape. A legacy fallback is kept
+        # for older Jellyfin releases that only expose /Users/{userId}/Items.
+        common_params = {
+            "Recursive": "true",
+            "IncludeItemTypes": include_item_types,
+            "Fields": "ProviderIds",
+            "EnableUserData": "true",
+            "EnableTotalRecordCount": "true",
+            "StartIndex": start_index,
+            "Limit": limit,
+        }
+        response = self.session.get(
+            self._url("Items"),
+            params={"UserId": self.user_id, **common_params},
+            timeout=self.settings.timeout_seconds,
+        )
+        if response.status_code in {404, 405}:
+            response = self.session.get(
+                self._url(f"Users/{self.user_id}/Items"),
+                params=common_params,
+                timeout=self.settings.timeout_seconds,
+            )
+        self._raise_for_status(response, "reading the media library")
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise RuntimeError("Jellyfin items endpoint returned an unexpected response")
+        return payload
 
     def list_items(self, sync_movies: bool, sync_episodes: bool) -> list[MediaItem]:
         raw_items: list[dict[str, Any]] = []
+        include_types: list[str] = []
+        if sync_movies:
+            include_types.append("Movie")
+        if sync_episodes:
+            include_types.extend(("Episode", "Series"))
+        include_item_types = ",".join(include_types)
+
         start = 0
         limit = 1000
         while True:
-            page = self._get_items_page(start, limit)
+            page = self._get_items_page(start, limit, include_item_types)
             batch = page.get("Items", [])
             raw_items.extend(batch)
             start += len(batch)
@@ -706,15 +802,15 @@ class JellyfinClient:
         method = self.session.post if watched else self.session.delete
         response = method(
             self._url(f"UserPlayedItems/{item.item_id}"),
-            params={"userId": self.settings.user_id},
+            params={"userId": self.user_id},
             timeout=self.settings.timeout_seconds,
         )
         if response.status_code in {404, 405}:
             response = method(
-                self._url(f"Users/{self.settings.user_id}/PlayedItems/{item.item_id}"),
+                self._url(f"Users/{self.user_id}/PlayedItems/{item.item_id}"),
                 timeout=self.settings.timeout_seconds,
             )
-        response.raise_for_status()
+        self._raise_for_status(response, f"marking {item.display_name} {'watched' if watched else 'unwatched'}")
 
 
 def build_index(

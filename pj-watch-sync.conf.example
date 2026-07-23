@@ -1,7 +1,7 @@
 [plex]
 # Use the URL reachable from inside the container. If Plex is another Compose
 # service, this may be something like http://plex:32400.
-url = http://192.168.1.20:32400
+url = http://192.168.1.1:32400
 
 # The token determines which Plex user's watched state is read and updated.
 token = REPLACE_WITH_PLEX_TOKEN
@@ -15,9 +15,13 @@ timeout_seconds = 30
 
 [jellyfin]
 # Use the URL reachable from inside the container. A Jellyfin base path is OK.
-url = http://192.168.1.30:8096
+url = http://192.168.1.2:8096
 api_key = REPLACE_WITH_JELLYFIN_API_KEY
-user_id = REPLACE_WITH_JELLYFIN_USER_ID
+
+# This may be either the exact Jellyfin username (for example, John Doe) or the
+# internal 32-character Jellyfin user ID. Usernames are resolved automatically
+# when the container starts. The option remains named user_id for compatibility.
+user_id = REPLACE_WITH_JELLYFIN_USERNAME_OR_USER_ID
 verify_ssl = true
 timeout_seconds = 30
 
@@ -44,4 +48,4 @@ log_level = INFO
 # Keep this inside /config so it is stored in the host directory bind-mounted
 # by docker-compose.yml. Preserve this database: it records the last successful
 # state and makes later watched AND unwatched changes bidirectional.
-database_path = /config/watch-sync.db
+database_path = /config/pj-watch-sync.db
