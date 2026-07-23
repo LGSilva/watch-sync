@@ -1,0 +1,47 @@
+[plex]
+# Use the URL reachable from inside the container. If Plex is another Compose
+# service, this may be something like http://plex:32400.
+url = http://192.168.1.20:32400
+
+# The token determines which Plex user's watched state is read and updated.
+token = REPLACE_WITH_PLEX_TOKEN
+
+# Optional comma-separated library names. Leave empty to use every Plex movie
+# and TV library.
+libraries =
+
+verify_ssl = true
+timeout_seconds = 30
+
+[jellyfin]
+# Use the URL reachable from inside the container. A Jellyfin base path is OK.
+url = http://192.168.1.30:8096
+api_key = REPLACE_WITH_JELLYFIN_API_KEY
+user_id = REPLACE_WITH_JELLYFIN_USER_ID
+verify_ssl = true
+timeout_seconds = 30
+
+[sync]
+# How often to check both servers. Decimal values are accepted; for example,
+# 0.5 means every 30 seconds. Set to 0 to run once and exit.
+interval_minutes = 5
+
+# Begin with true to review matches in docker logs. Dry runs do not update the
+# servers or initialize/change the synchronization database.
+dry_run = true
+
+sync_movies = true
+sync_episodes = true
+
+# External IDs are safest. Enable only if both servers have incomplete IMDb,
+# TMDb, or TVDb metadata. The fallback uses movie title+year and, for episodes,
+# series title+season+episode.
+allow_title_fallback = false
+
+log_level = INFO
+
+[storage]
+# Keep this inside /config so it is stored in the host directory bind-mounted
+# by docker-compose.yml. Preserve this database: it records the last successful
+# state and makes later watched AND unwatched changes bidirectional.
+database_path = /config/watch-sync.db

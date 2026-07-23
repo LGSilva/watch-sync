@@ -1,0 +1,30 @@
+services:
+  watch-sync:
+    build:
+      context: .
+      args:
+        APP_VERSION: 1.1.0
+    container_name: plex-jellyfin-watch-sync
+    restart: unless-stopped
+    init: true
+
+    # Set PUID/PGID in .env when your Docker host user is not 1000:1000.
+    user: "${PUID:-1000}:${PGID:-1000}"
+
+    environment:
+      CONFIG_PATH: /config/plex-jellyfin-sync.conf
+
+    # Change SYNC_DATA_DIR in .env, or replace source below with an absolute
+    # host path. Both the .conf file and SQLite database live in this directory.
+    volumes:
+      - type: bind
+        source: ${SYNC_DATA_DIR:-./config}
+        target: /config
+
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777

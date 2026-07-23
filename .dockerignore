@@ -1,0 +1,13 @@
+.git
+.gitignore
+.env
+__pycache__/
+.pytest_cache/
+tests/
+*.pyc
+*.pyo
+*.db
+*.db-journal
+plex-jellyfin-sync.conf
+config/
+*.zip

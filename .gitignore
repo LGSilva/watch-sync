@@ -1,0 +1,7 @@
+.env
+config/
+plex-jellyfin-sync.conf
+*.db
+*.db-journal
+__pycache__/
+.pytest_cache/
